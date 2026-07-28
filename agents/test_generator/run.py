@@ -9,7 +9,13 @@ from pathlib import Path
 import structlog
 
 from agents.base import parse_json_result, run_agent, scaled_max_tokens
-from agents.stack_specs import REACT_STACKS, STACK_PLAYBOOKS, STACKS, UNIVERSAL_RULES
+from agents.stack_specs import (
+    REACT_STACKS,
+    STACK_PLAYBOOKS,
+    STACKS,
+    UNIVERSAL_RULES,
+    max_tool_iterations_for,
+)
 from agents.test_generator.prompt import AGENT_ID, AGENT_NAME, CRITIC_SYSTEM_PROMPT, SYSTEM_PROMPT
 from agents.tools import (
     TEST_CRITIC_HANDLERS,
@@ -20,6 +26,14 @@ from agents.tools import (
 from services import db
 
 logger = structlog.getLogger(__name__)
+
+
+def _writer_max_tokens(stack: str, difficulty: str) -> int:
+    """React pairings write ~2x the files of a backend-only stack (backend + frontend, each with
+    a hidden and sample suite, written into both skeleton_dir and solution_dir) — a flat budget
+    sized for backend-only suites was truncating frontend files mid-describe-block."""
+    base = 40000 if stack in REACT_STACKS else 24000
+    return scaled_max_tokens(base, difficulty)
 
 
 async def _critique(question_id: str, design_json: str, skeleton_dir: str, solution_dir: str,
@@ -62,7 +76,7 @@ async def run(question_id: str, output_dir: str, stack: str, difficulty: str, de
     log = logger.bind(question_id=question_id, agent=AGENT_ID)
     skeleton_dir = str(Path(output_dir) / "skeleton")
     solution_dir = str(Path(output_dir) / "solution")
-    max_iters = 100 if stack in REACT_STACKS else 80
+    max_iters = max_tool_iterations_for(stack, difficulty)
 
     system_prompt = (f"{SYSTEM_PROMPT}\n{UNIVERSAL_RULES}\n{STACK_PLAYBOOKS[stack]}"
                      f"{await db.db_get_stack_lessons_block(stack)}")
@@ -91,7 +105,7 @@ Steps:
         user_message=user_message,
         tools=TEST_GENERATOR_TOOL_DEFS,
         tool_handlers=TEST_GENERATOR_HANDLERS,
-        max_tokens=scaled_max_tokens(24000, difficulty),
+        max_tokens=_writer_max_tokens(stack, difficulty),
         max_tool_iterations=max_iters,
     )
 
@@ -125,7 +139,7 @@ changed test files into BOTH dirs, and respond with ONLY the same JSON object sh
                 user_message=revise_message,
                 tools=TEST_GENERATOR_TOOL_DEFS,
                 tool_handlers=TEST_GENERATOR_HANDLERS,
-                max_tokens=scaled_max_tokens(24000, difficulty),
+                max_tokens=_writer_max_tokens(stack, difficulty),
                 max_tool_iterations=max_iters,
             )
             tokens += revise_tokens

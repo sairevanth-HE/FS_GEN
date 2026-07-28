@@ -26,10 +26,13 @@ from services import db, test_runner
 logger = structlog.getLogger(__name__)
 
 
-def _max_fix_rounds(stack: str) -> int:
-    """React pairings surface multi-front failures (backend + frontend + boot check) in
-    the same run — 5 rounds sized for one coherent backend-only failure isn't enough."""
-    return 7 if stack in REACT_STACKS else 5
+def _max_fix_rounds(stack: str, difficulty: str) -> int:
+    """React pairings surface multi-front failures (backend + frontend + boot
+    check) in the same run, and Hard questions have more entities/endpoints/
+    logic-complexity items for the fixer to reason about — both add rounds on
+    top of a difficulty-scaled base rather than a stack-only flat value."""
+    base = 6 if difficulty == "hard" else 5
+    return base + (2 if stack in REACT_STACKS else 0)
 
 
 def _fixer_max_tokens(stack: str, difficulty: str) -> int:
@@ -180,7 +183,7 @@ async def run(question_id: str, output_dir: str, stack: str, difficulty: str, de
                 duration_seconds=time.monotonic() - round_start)
         return res
 
-    results = await _fix_loop(results, _max_fix_rounds(stack))
+    results = await _fix_loop(results, _max_fix_rounds(stack, difficulty))
     if any(not r.ok for r in results):
         await _log("failed", f"solution suites still failing after {rounds} fix rounds: {_summary(results)}")
         log.error("validation_failed", results=_summary(results))

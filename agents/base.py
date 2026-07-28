@@ -210,6 +210,21 @@ async def _run_anthropic(
     )
 
 
+async def _create_chat_completion(client, kwargs: dict):
+    """Some models reject function tools together with a default reasoning_effort on
+    /v1/chat/completions (e.g. "Function tools with reasoning_effort are not supported
+    ... set reasoning_effort to 'none'"). Retry once with that explicit override rather
+    than hardcoding which models need it — self-heals as the gateway's model roster changes."""
+    from openai import BadRequestError
+    try:
+        return await client.chat.completions.create(**kwargs)
+    except BadRequestError as exc:
+        if "tools" not in kwargs or "reasoning_effort" not in str(exc):
+            raise
+        logger.warning("reasoning_effort_retry", model=kwargs.get("model"), error=str(exc))
+        return await client.chat.completions.create(**kwargs, reasoning_effort="none")
+
+
 async def _run_openai(
     system_prompt: str,
     user_message: str,
@@ -232,7 +247,7 @@ async def _run_openai(
         kwargs: dict = dict(model=model, max_completion_tokens=max_tokens, messages=messages)
         if openai_tools:
             kwargs["tools"] = openai_tools
-        response = await client.chat.completions.create(**kwargs)
+        response = await _create_chat_completion(client, kwargs)
         total_tokens += response.usage.prompt_tokens + response.usage.completion_tokens
         choice = response.choices[0]
 

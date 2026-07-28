@@ -19,6 +19,25 @@ STACKS = {
 
 REACT_STACKS = {"reactjs-fastapi-sqlite3", "reactjs-django-sqlite3", "reactjs-flask-sqlite3"}
 
+# Base iteration ceiling by difficulty — Hard has 2+ logic-complexity items and
+# 16 hidden tests vs. Easy's 0 items / 8 tests (see UNIVERSAL_RULES), so it
+# needs more read/write round-trips even within the same stack.
+_ITER_BASE_BY_DIFFICULTY = {"easy": 50, "medium": 65, "hard": 80}
+
+# React pairings add ~20-25 more files (frontend build/config, src/, components,
+# mocks, both test suites) on top of the backend, so they get additional
+# headroom on top of the difficulty base rather than a flat override.
+_REACT_ITER_BONUS = 20
+
+
+def max_tool_iterations_for(stack: str, difficulty: str) -> int:
+    """Iteration ceiling for file-heavy generation stages (skeleton, solution,
+    test generator). Scales by difficulty first (more files/tests at Hard),
+    then adds a React-stack bonus on top (more files at every difficulty for
+    a full-stack pairing vs. backend-only)."""
+    base = _ITER_BASE_BY_DIFFICULTY.get(difficulty, _ITER_BASE_BY_DIFFICULTY["medium"])
+    return base + (_REACT_ITER_BONUS if stack in REACT_STACKS else 0)
+
 # Offered when no --domain is given (generator.md: "Ask before assuming a domain").
 DOMAIN_SUGGESTIONS = [
     "resource booking/scheduling (rooms, courts, equipment slots — overlap detection)",
@@ -182,7 +201,9 @@ natural cross-entity constraint that maps onto the logic-complexity list.
   `components/<View>.js`) — never `.jsx` file extensions.
 - Routing with **react-router-dom v6** (`BrowserRouter as Router`, `Routes` — NOT `Switch`,
   `<Route path=... element={<View/>}/>` — NOT `component=`, `useNavigate` — NOT `useHistory`),
-  wrapped as `<Router basename={`/${process.env.REACT_APP_HASH}/`}>`.
+  wrapped as `<Router basename={`/${process.env.REACT_APP_HASH || ''}/`}>` — the `|| ''` fallback
+  is required because `REACT_APP_HASH` is undefined under Jest, and without it `basename` becomes
+  the literal string `"/undefined/"` and nothing renders in the frontend test suites.
 - HTTP with **axios**, called directly inside components. The backend base URL lives ONLY in
   `src/Constants.js`, exactly:
   ```js
@@ -364,10 +385,10 @@ unique/foreign-key violation into a 409 with a specific message rather than a ra
 
 **Stub convention.** Contract docstring, then `pass` (or `return None`):
 ```python
-class EventList(Resource):
-    def get(self):
-        \"\"\"Return all events ordered by date, as a JSON list, with status code 200.\"\"\"
-        pass
+@app.route('/events', methods=['GET'])
+def get_events():
+    \"\"\"Return all events ordered by date, as a JSON list, with status code 200.\"\"\"
+    pass
 ```
 """
 
@@ -867,13 +888,20 @@ module.exports = {
 ```
 **.env** (verbatim): `PORT=5000`. **.prettierrc**: `{ "tabWidth": 2, "singleQuote": true }`.
 **.eslintrc**: airbnb + prettier config as in the references.
-**src/__mocks__/axios.js** (verbatim):
+**src/__mocks__/axios.js** (verbatim — all 4 methods; a mock missing `put`/`delete` breaks any test
+that exercises an update or delete flow):
 ```js
 export default {
   get: jest.fn(() => Promise.resolve({ data: {} })),
   post: jest.fn((data) => Promise.resolve({ data: {} })),
+  put: jest.fn((data) => Promise.resolve({ data: {} })),
+  delete: jest.fn(() => Promise.resolve({ data: {} })),
 };
 ```
+Test files activate this manual mock with plain `jest.mock('axios');` (no factory argument) right
+after `import axios from 'axios';`. Never `jest.mock('axios', () => axios)` or any other factory
+that references `axios` itself — it reads the out-of-scope import inside the mock factory and jest
+fails to even load the suite.
 
 **Frontend stub convention** (only the axios call INSIDE the helper is stubbed — everything that
 calls the helper and renders its result is fully-wired infrastructure in BOTH trees):
@@ -953,7 +981,8 @@ _REACT_FLASK_BACKEND = """
 Easy (Course-application reference) — single file:
 ```
 backend/
-  main.py            (Flask + flask_restful Resources + flask_sqlalchemy models, all together;
+  main.py            (Flask + flask_sqlalchemy models + plain @app.route function
+                      handlers, all together, per the routing style above;
                       CORS(app) enabled; port 8000)
   requirements.txt   (the Flask Easy/Medium pin list + Flask_Cors==3.0.10)
   test.py            (full/hidden suite)
