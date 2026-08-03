@@ -16,6 +16,7 @@ STACKS = {
     "reactjs-django-sqlite3": "ReactJS + Django + SQLite3",
     "reactjs-flask-sqlite3": "ReactJS + Flask + SQLite3",
     "reactts": "React + TypeScript",
+    "angular": "Angular",
 }
 
 REACT_STACKS = {"reactjs-fastapi-sqlite3", "reactjs-django-sqlite3", "reactjs-flask-sqlite3"}
@@ -24,7 +25,7 @@ REACT_STACKS = {"reactjs-fastapi-sqlite3", "reactjs-django-sqlite3", "reactjs-fl
 # documented in the problem statement but never actually implemented/shipped; every test mocks
 # the HTTP layer, so nothing needs to be running for a suite to pass or fail on candidate logic.
 # services/test_runner.py must never call _backend_kind() for these (see the guard there).
-FRONTEND_ONLY_STACKS = {"reactts"}
+FRONTEND_ONLY_STACKS = {"reactts", "angular"}
 
 # Base iteration ceiling by difficulty — Hard has 2+ logic-complexity items and
 # 16 hidden tests vs. Easy's 0 items / 8 tests (see UNIVERSAL_RULES), so it
@@ -1200,6 +1201,287 @@ mention that no backend is actually shipped; from the candidate's perspective th
 API they're integrating against.
 """
 
+_ANGULAR_PLAYBOOK = """
+## Playbook: Angular (frontend-only — no backend is generated for this stack)
+
+**This stack ships frontend code only** — same framing as React + TypeScript above: the design's
+`api_contract` is documented in the problem statement, but no `backend/` directory, server code, or
+database is ever generated. Medium/Hard use `HttpClientTestingModule`/`HttpTestingController` to
+mock the HTTP layer in every test, so nothing needs to actually be running.
+
+**Fixed test file naming (every difficulty) — do NOT vary this by tier:**
+```
+src/app/main-test.spec.ts      (full/hidden test suite)
+src/app/sample-test.spec.ts    (visible subset — strict subset of main-test.spec.ts)
+```
+Always these two names at this exact path, regardless of what the "interesting" file is (a
+component at Easy, a service at Medium/Hard). This is a deliberate simplification: the reference
+material names its hidden suite differently per project (a dedicated `main-test.spec.ts` in one,
+the service's own `*.service.spec.ts` in another) — that inconsistency doesn't work when the
+grading runner needs one fixed glob per difficulty across every generated question, so every
+generated Angular project uses these two names, full stop.
+
+**File structure — Easy tier (no HTTP, no backend, one exercise component):**
+```
+frontend/
+  angular.json, karma.conf.js, package.json
+  tsconfig.json, tsconfig.app.json, tsconfig.spec.json
+  src/
+    index.html, main.ts, polyfills.ts, styles.css, test.ts, favicon.ico
+    environments/environment.ts, environment.prod.ts
+    assets/.gitkeep
+    app/
+      app.module.ts, app-routing.module.ts
+      app.component.ts / .html / .css
+      main-test.spec.ts, sample-test.spec.ts
+      <feature>/
+        <feature>.component.ts / .html / .css     <- THE exercise file, all logic stubbed
+```
+
+**File structure — Medium/Hard tier (service layer + HttpClient + routing + Angular Material):**
+```
+frontend/
+  angular.json, karma.conf.js, package.json
+  tsconfig.json, tsconfig.app.json, tsconfig.spec.json
+  src/
+    index.html, main.ts, polyfills.ts, styles.css, test.ts, favicon.ico
+    environments/environment.ts, environment.prod.ts
+    app/
+      app.module.ts, app-routing.module.ts, material-module.ts
+      app.component.ts / .html / .css
+      <feature>.service.ts        <- THE central exercise file, every HTTP method stubbed
+      main-test.spec.ts, sample-test.spec.ts    (test the service, per the fixed naming above)
+      components/
+        navbar/       navbar.component.ts/.html/.css        (complete, no stub — pure UI chrome)
+        <list-view>/  <list-view>.component.ts/.html/.css   <- exercise (calls the service)
+        <detail-view>/<detail-view>.component.ts/.html/.css <- exercise (calls the service)
+        <create-view>/<create-view>.component.ts/.html/.css <- exercise (calls the service)
+```
+
+**package.json — Easy tier** (Angular 11, no Material, matching the reference verbatim):
+```json
+{
+  "scripts": {
+    "ng": "ng",
+    "start": "ng serve --port 5000 --host 0.0.0.0 --disable-host-check",
+    "build": "ng build",
+    "test": "ng test",
+    "sample_tests": "ng test --include='**/sample-test.spec.ts'",
+    "main_tests": "ng test --include='**/main-test.spec.ts'"
+  },
+  "dependencies": {
+    "@angular/animations": "11.2.12", "@angular/common": "~11.2.12",
+    "@angular/compiler": "~11.2.12", "@angular/core": "~11.2.12",
+    "@angular/forms": "~11.2.12", "@angular/platform-browser": "~11.2.12",
+    "@angular/platform-browser-dynamic": "~11.2.12", "@angular/router": "~11.2.12",
+    "bootstrap": "^5.1.3", "jquery": "^3.6.0",
+    "karma-junit-reporter": "^2.0.1", "karma-mocha-reporter": "^2.2.5",
+    "rxjs": "~6.6.0", "tslib": "^2.0.0", "zone.js": "~0.11.3"
+  },
+  "devDependencies": {
+    "@angular-devkit/build-angular": "~0.1102.11", "@angular/cli": "~11.2.11",
+    "@angular/compiler-cli": "~11.2.12", "@types/jasmine": "~3.6.0", "@types/node": "^12.11.1",
+    "codelyzer": "^6.0.0", "jasmine-core": "^5.1.1", "jasmine-spec-reporter": "~5.0.0",
+    "karma": "~6.1.0", "karma-chrome-launcher": "~3.1.0", "karma-coverage": "~2.0.3",
+    "karma-jasmine": "~4.0.0", "karma-jasmine-html-reporter": "^1.5.0",
+    "ts-node": "~8.3.0", "tslint": "~6.1.0", "typescript": "~4.1.5"
+  }
+}
+```
+
+**package.json — Medium/Hard tier** (Angular 12 + Material/CDK/flex-layout/ng-bootstrap, matching
+the reference verbatim):
+```json
+{
+  "scripts": {
+    "ng": "ng",
+    "start": "ng serve --host 0.0.0.0 --port 5000 --disable-host-check",
+    "build": "ng build",
+    "test": "ng test",
+    "sample_tests": "ng test --include='**/sample-test.spec.ts'",
+    "main_tests": "ng test --include='**/main-test.spec.ts'"
+  },
+  "dependencies": {
+    "@angular/animations": "~12.2.0", "@angular/cdk": "^12.2.9", "@angular/common": "~12.2.0",
+    "@angular/compiler": "~12.2.0", "@angular/core": "~12.2.0",
+    "@angular/flex-layout": "^12.0.0-beta.35", "@angular/forms": "~12.2.0",
+    "@angular/localize": "~12.2.0", "@angular/material": "^12.2.9",
+    "@angular/platform-browser": "~12.2.0", "@angular/platform-browser-dynamic": "~12.2.0",
+    "@angular/router": "~12.2.0", "@ng-bootstrap/ng-bootstrap": "^10.0.0", "bootstrap": "^4.5.0",
+    "karma-junit-reporter": "^2.0.1", "rxjs": "~6.6.0", "tslib": "^2.3.0", "zone.js": "~0.11.4"
+  },
+  "devDependencies": {
+    "@angular-devkit/build-angular": "~12.2.6", "@angular/cli": "~12.2.6",
+    "@angular/compiler-cli": "~12.2.0", "@types/jasmine": "~3.8.0", "@types/node": "^12.11.1",
+    "jasmine-core": "^5.1.1", "karma": "~6.3.0", "karma-chrome-launcher": "~3.1.0",
+    "karma-coverage": "~2.0.3", "karma-jasmine": "~4.0.0", "karma-jasmine-html-reporter": "~1.7.0",
+    "typescript": "~4.3.5"
+  }
+}
+```
+Angular version is a difficulty-tier signal, not a free choice — never mix an Easy-tier component
+into a Medium/Hard Angular-12 project or vice versa.
+
+**karma.conf.js — copy verbatim, identical at every tier** (the load-bearing headless-CI pattern:
+`ChromeNoSandboxHeadless` custom launcher, `singleRun: true`, `reporters: ['junit']`):
+```js
+module.exports = function (config) {
+  config.set({
+    basePath: '',
+    frameworks: ['jasmine', '@angular-devkit/build-angular'],
+    plugins: [
+      require('karma-jasmine'), require('karma-chrome-launcher'),
+      require('karma-jasmine-html-reporter'), require('karma-coverage'),
+      require('karma-junit-reporter'), require('@angular-devkit/build-angular/plugins/karma')
+    ],
+    client: { captureConsole: true, jasmine: {}, clearContext: false },
+    jasmineHtmlReporter: { suppressAll: true },
+    coverageReporter: {
+      dir: require('path').join(__dirname, './coverage/frontend'), subdir: '.',
+      reporters: [{ type: 'html' }, { type: 'text-summary' }]
+    },
+    reporters: ['junit'],
+    port: 9876,
+    colors: true,
+    logLevel: config.LOG_INFO,
+    autoWatch: true,
+    browsers: ['ChromeNoSandboxHeadless'],
+    singleRun: true,
+    restartOnFileChange: false,
+    customLaunchers: { ChromeNoSandboxHeadless: { base: 'ChromeHeadless', flags: ['--no-sandbox'] } },
+    junitReporter: {
+      outputDir: '', outputFile: 'junit.xml', suite: '', useBrowserName: false,
+      nameFormatter: undefined, classNameFormatter: undefined, properties: {}, xmlVersion: null
+    },
+    browserConsoleLogOptions: { level: 'log' },
+  });
+};
+```
+This writes `junit.xml` at the frontend project root on every run — that's what the grading runner
+reads, not stdout.
+
+**angular.json `test` builder block — copy verbatim, identical at every tier:**
+```json
+"test": {
+  "builder": "@angular-devkit/build-angular:karma",
+  "options": {
+    "main": "src/test.ts",
+    "polyfills": "src/polyfills.ts",
+    "tsConfig": "tsconfig.spec.json",
+    "karmaConfig": "karma.conf.js",
+    "assets": ["src/favicon.ico", "src/assets"],
+    "styles": ["src/styles.css"],
+    "scripts": []
+  }
+}
+```
+Medium/Hard additionally prepends the Material theme + Bootstrap CSS into `styles` for both `build`
+and `test` (e.g. `"node_modules/bootstrap/dist/css/bootstrap.min.css"`,
+`"@angular/material/prebuilt-themes/indigo-pink.css"`).
+
+**tsconfig.json / tsconfig.app.json / tsconfig.spec.json — one fixed template, identical at every
+tier** (`target: es2017`, `module: es2020`, `strict: true`, `strictTemplates: true`).
+
+**Service layer (Medium/Hard) — the Angular analogue of `Constants.ts`/`memory.service.ts`
+centralizes every `HttpClient` call; components never call `HttpClient` directly, they inject the
+service.** Fix the one bug the reference has: the service must actually consume
+`environment.appRoot` rather than recomputing the backend URL itself — one source of truth, not two
+formulas that happen to match:
+```ts
+// src/environments/environment.ts
+export const environment = {
+  production: false,
+  appRoot: 'http://localhost:8000/'   // HE-IDE line commented out below, same convention as Constants.ts
+  // appRoot: 'https://' + window.location.host + '/' + window.location.pathname.split('/')[1] + '.backend/'
+};
+
+// src/app/<feature>.service.ts
+@Injectable({ providedIn: 'root' })
+export class <Feature>Service {
+  constructor(private http: HttpClient) {}
+
+  get<Items>(): Observable<any> {
+    /*
+    Complete the following code to get the list of <items> from the backend.
+    GET <environment.appRoot><resource> — return an Observable of the response body.
+    */
+    return of([]);
+  }
+  // ... one method per api_contract endpoint, same stub shape, each returning a type-correct
+  // no-op (of([]), of({}), of(void 0)) so the file still compiles as shipped.
+}
+```
+Components inject the service and call it from `ngOnInit`/form handlers — never `HttpClient`
+directly. Every stubbed service method: a `/* Complete the following code to ... */` comment
+stating the exact contract (method, path, request/response shape) + a type-correct `of(...)`
+placeholder body.
+
+**Easy tier stub convention** (no HTTP, no comments needed — the component's own template + spec
+assertions fully pin the required behavior, matching the reference exactly): empty method bodies,
+e.g. `increment() {}`.
+
+**HTTP mocking pattern (Medium/Hard) — copy this shape for every service spec:**
+```ts
+import { TestBed } from '@angular/core/testing';
+import { HttpClientTestingModule, HttpTestingController } from '@angular/common/http/testing';
+import { <Feature>Service } from './<feature>.service';
+import { environment } from '../environments/environment';
+
+describe('<Feature>Service', () => {
+  let service: <Feature>Service;
+  let httpMock: HttpTestingController;
+
+  beforeEach(() => {
+    TestBed.configureTestingModule({ imports: [HttpClientTestingModule], providers: [<Feature>Service] });
+    service = TestBed.inject(<Feature>Service);
+    httpMock = TestBed.inject(HttpTestingController);
+  });
+
+  afterEach(() => { httpMock.verify(); });
+
+  it('gets the list', () => {
+    const dummy = [{ id: 1, name: 'test' }];
+    service.get<Items>().subscribe((res) => expect(res).toEqual(dummy));
+    const req = httpMock.expectOne(environment.appRoot + '<resource>');
+    expect(req.request.method).toBe('GET');
+    req.flush(dummy);
+  });
+});
+```
+`sample-test.spec.ts` is a strict subset of `main-test.spec.ts` (fewer `it()` blocks, same
+`describe`/setup shape). Component specs (list/detail/create views) stay CLI-boilerplate-only
+(`TestBed.configureTestingModule` + `fixture.detectChanges()`, no assertions) — they exist to keep
+the component compiling, they are never the graded suite.
+
+**Mandatory wiring assertions (Medium/Hard) — a non-wired solution MUST fail.** For every view the
+hidden suite must assert BOTH `httpMock.expectOne(...)` was hit with the right method/URL AND that
+the flushed data actually renders (`fixture.detectChanges()` then query the DOM for the known
+value) — never a bare "component creates successfully" test.
+
+**Async test timeouts.** Jasmine's default timeout is short; any test awaiting more than one
+`fixture.whenStable()`/`fixture.detectChanges()` round trip after an async operation should raise
+`jasmine.DEFAULT_TIMEOUT_INTERVAL` at the top of the spec file rather than risk a spurious timeout
+failure unrelated to candidate correctness.
+
+**Host prerequisite — Chrome must be installed.** Karma's `ChromeHeadless` launcher needs a real
+Chrome binary; this is a pipeline-host requirement (not npm-installable), separate from the
+generated project itself.
+
+**Difficulty tiers:**
+- Easy: 1 component, pure synchronous logic (counters, calculators, toggles), no HTTP, no service
+  layer, no routing (`Routes = []`).
+- Medium: a service layer + `HttpClient`, 3–4 components, basic routing (2–3 routes, at least one
+  with a path param), one derived/computed value shown in the UI.
+- Hard: adds Angular Material components, more routes with path params, and either a view
+  combining data from 2+ documented `api_contract` endpoints, or client-side logic deep enough that
+  a shortcut implementation demonstrably fails multiple hidden tests — same frontend-only
+  logic-complexity framing as the React + TypeScript playbook above.
+
+**Problem statement template deviation** — same as React + TypeScript: omit the `Backend:` line
+and the backend `Ports` line; `Frontend: Angular`, `Ports: Frontend: 5000` only. The `Tasks` section
+documents the design's `api_contract` as the contract the service layer must call.
+"""
+
 STACK_PLAYBOOKS = {
     "flask-sqlite3": _FLASK_PLAYBOOK,
     "nodejs-sqlite3": _NODEJS_PLAYBOOK,
@@ -1218,4 +1500,5 @@ STACK_PLAYBOOKS = {
         _FLASK_PLAYBOOK + _REACT_FLASK_BACKEND + _REACT_FRONTEND
     ),
     "reactts": _REACT_TS_PLAYBOOK,
+    "angular": _ANGULAR_PLAYBOOK,
 }

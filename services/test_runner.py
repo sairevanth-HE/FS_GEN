@@ -19,6 +19,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -37,6 +38,10 @@ _ALL_PARTS = frozenset({"backend", "frontend"})
 
 # Frontend stacks whose test files are TypeScript (.tsx) rather than plain JS (.js).
 _TS_FRONTEND_STACKS = {"reactts"}
+
+# Frontend stacks that run on Karma/Jasmine (via `ng test`) instead of raw Jest.
+_KARMA_FRONTEND_STACKS = {"angular"}
+_KARMA_SPEC_FOR_SUITE = {"hidden": "main-test.spec.ts", "sample": "sample-test.spec.ts"}
 
 # Old HackerEarth pins need old interpreters (Flask 1.1/Django 3.x break on 3.12).
 _PY_FOR_KIND = {"fastapi": "3.11", "flask": "3.8", "django": "3.8"}
@@ -228,6 +233,56 @@ def _run_jest(part_src: Path, part_name: str, files: list[str], extra_args: list
     return results
 
 
+def _parse_karma_junit(junit_path: Path) -> tuple[int, int]:
+    """Parse karma-junit-reporter's output: a flat <testsuite tests=".." failures=".." errors=".."
+    root (unlike jest-junit's nested <testsuites><testsuite>)."""
+    if not junit_path.exists():
+        return 0, 0
+    try:
+        root = ET.parse(junit_path).getroot()
+    except ET.ParseError:
+        return 0, 0
+    total = int(root.get("tests", 0))
+    failed = int(root.get("failures", 0)) + int(root.get("errors", 0))
+    return total - failed, failed
+
+
+def _run_karma(part_src: Path, suites: list[str]) -> list[SuiteResult]:
+    """Run Angular (karma/jasmine) suites via `ng test --include=<spec>`. Needs a real Chrome
+    binary on the host for the ChromeHeadless launcher — raises RunnerUnavailable if it's
+    missing rather than reporting a misleading candidate-code failure."""
+    node_modules = ensure_node_modules(part_src / "package.json")
+    ng = node_modules / ".bin" / "ng"
+    if not ng.exists():
+        raise RunnerUnavailable("@angular/cli not found in cached node_modules")
+    results = []
+    run_dir = Path(tempfile.mkdtemp(prefix="fsgen-run-"))
+    try:
+        work = run_dir / "frontend"
+        shutil.copytree(part_src, work)
+        (work / "node_modules").symlink_to(node_modules)
+        for suite in suites:
+            spec = _KARMA_SPEC_FOR_SUITE[suite]
+            name = f"frontend/{spec}"
+            junit_path = work / "junit.xml"
+            junit_path.unlink(missing_ok=True)
+            try:
+                r = _sh([str(ng), "test", f"--include=**/{spec}", "--watch=false"],
+                        cwd=work, timeout=SUITE_TIMEOUT)
+            except subprocess.TimeoutExpired:
+                results.append(_timeout_result(name))
+                continue
+            out = r.stdout + r.stderr
+            if "No binary for ChromeHeadless" in out or "Unable to find" in out and "Chrome" in out:
+                raise RunnerUnavailable(f"Chrome binary not available for headless Angular tests: {_tail(r)[-500:]}")
+            passed, failed = _parse_karma_junit(junit_path)
+            logger.info("suite_result", suite=name, ok=r.returncode == 0, passed=passed, failed=failed)
+            results.append(SuiteResult(name, r.returncode == 0, passed, failed, _tail(r)))
+    finally:
+        shutil.rmtree(run_dir, ignore_errors=True)
+    return results
+
+
 def run_part_suites(stack: str, part_dir: str, suites: list[str] | None = None,
                     parts: set[str] | None = None) -> list[SuiteResult]:
     """Run test suites for one tree (skeleton/ or solution/). suites ⊆ {hidden, sample};
@@ -249,9 +304,12 @@ def run_part_suites(stack: str, part_dir: str, suites: list[str] | None = None,
             results += _run_python_backend(kind, backend, suites)
 
     if "frontend" in parts and (part / "frontend").exists():
-        ext = "tsx" if stack in _TS_FRONTEND_STACKS else "js"
-        files = [{"hidden": f"main.test.{ext}", "sample": f"sample.test.{ext}"}[s] for s in suites]
-        results += _run_jest(part / "frontend", "frontend", files, ["--testTimeout=10000"], env={"CI": "true"})
+        if stack in _KARMA_FRONTEND_STACKS:
+            results += _run_karma(part / "frontend", suites)
+        else:
+            ext = "tsx" if stack in _TS_FRONTEND_STACKS else "js"
+            files = [{"hidden": f"main.test.{ext}", "sample": f"sample.test.{ext}"}[s] for s in suites]
+            results += _run_jest(part / "frontend", "frontend", files, ["--testTimeout=10000"], env={"CI": "true"})
     return results
 
 
