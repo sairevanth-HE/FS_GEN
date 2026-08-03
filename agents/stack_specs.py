@@ -6,7 +6,7 @@ platform-compatible. The workflow steps, output location, and the question ledge
 are handled by pipeline.py code, not prompts.
 """
 
-# The 7 supported stacks: slug (CLI value / directory prefix) → display name.
+# The supported stacks: slug (CLI value / directory prefix) → display name.
 STACKS = {
     "flask-sqlite3": "Flask + SQLite3",
     "nodejs-sqlite3": "NodeJS + SQLite3",
@@ -15,9 +15,16 @@ STACKS = {
     "reactjs-fastapi-sqlite3": "ReactJS + FastAPI + SQLite3",
     "reactjs-django-sqlite3": "ReactJS + Django + SQLite3",
     "reactjs-flask-sqlite3": "ReactJS + Flask + SQLite3",
+    "reactts": "React + TypeScript",
 }
 
 REACT_STACKS = {"reactjs-fastapi-sqlite3", "reactjs-django-sqlite3", "reactjs-flask-sqlite3"}
+
+# Stacks with no backend part at all — a frontend-only exercise where the API contract is
+# documented in the problem statement but never actually implemented/shipped; every test mocks
+# the HTTP layer, so nothing needs to be running for a suite to pass or fail on candidate logic.
+# services/test_runner.py must never call _backend_kind() for these (see the guard there).
+FRONTEND_ONLY_STACKS = {"reactts"}
 
 # Base iteration ceiling by difficulty — Hard has 2+ logic-complexity items and
 # 16 hidden tests vs. Easy's 0 items / 8 tests (see UNIVERSAL_RULES), so it
@@ -1030,6 +1037,169 @@ backend/
 - Do NOT write `db.sqlite3` — migrations create it at runtime.
 """
 
+_REACT_TS_PLAYBOOK = """
+## Playbook: React + TypeScript (frontend-only — no backend is generated for this stack)
+
+**This stack ships frontend code only.** The design's `api_contract` is documented in the problem
+statement exactly as if a backend existed, but no `backend/` directory, server code, or database is
+ever generated. Every test mocks axios, so nothing needs to actually be running (locally or in
+production) for a suite to pass or fail purely on the candidate's logic.
+
+**File structure — one file, at every difficulty:**
+```
+frontend/
+  package.json
+  webpack.config.js
+  tsconfig.json
+  .babelrc  .eslintrc  .prettierrc  .env  .gitignore
+  main.test.tsx        (full/hidden frontend test suite)
+  sample.test.tsx       (visible subset)
+  src/
+    index.html          (HtmlWebpackPlugin template, <div id="root">)
+    index.tsx  index.css
+    App.tsx    App.css
+    Constants.ts         (BASE_URL — localhost active, HE-IDE line commented, same convention as
+                          the plain-JS React stacks)
+    components/          (one .tsx file per page/view; optional per-component .css)
+    __mocks__/axios.ts    (jest axios mock, TS-typed)
+```
+
+**package.json** — same dependency set as the plain-JS React stacks' verbatim block (react 18.2.0,
+react-dom 18.2.0, react-router-dom 6.22.3, axios 0.21.1, bootstrap 5.3.3, react-icons 4.4.0,
+testing-library packages), plus:
+```json
+"typescript": "5.4.5",
+"ts-loader": "8.4.0",
+"ts-jest": "29.1.2",
+"@types/react": "18.2.79",
+"@types/react-dom": "18.2.25",
+"@types/jest": "29.5.12",
+"@types/node": "20.12.7"
+```
+Add a `"jest"` config block — needed for ts-jest to actually transform `.tsx`; raw jest has no idea
+how to parse TypeScript without it, and omitting this silently breaks every suite:
+```json
+"jest": {
+  "preset": "ts-jest",
+  "testEnvironment": "jsdom"
+}
+```
+Everything else (`scripts`, the `jest-junit` block) is copied verbatim from the plain-JS React
+`package.json`.
+
+**tsconfig.json** (verbatim):
+```json
+{
+  "compilerOptions": {
+    "target": "es5",
+    "lib": ["dom", "dom.iterable", "esnext"],
+    "allowJs": true,
+    "skipLibCheck": true,
+    "esModuleInterop": true,
+    "allowSyntheticDefaultImports": true,
+    "strict": true,
+    "forceConsistentCasingInFileNames": true,
+    "noFallthroughCasesInSwitch": true,
+    "module": "esnext",
+    "moduleResolution": "node",
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "noEmit": false,
+    "jsx": "react"
+  },
+  "include": ["src"]
+}
+```
+
+**webpack.config.js** — identical to the plain-JS React stacks' verbatim config, with these two
+changes only:
+- `entry: ['@babel/polyfill', './src/index.tsx']` (not `index.js`).
+- `resolve.extensions: ['.js', '.jsx', '.ts', '.tsx']`, and add one rule ahead of the `.js`/`.jsx`
+  rules: `{ test: /\\.(ts|tsx)$/, loader: 'ts-loader' }`. TypeScript compiles via **ts-loader**,
+  never via `@babel/preset-typescript`. Keep the existing `.js`/`.jsx` → `babel-loader` rules
+  unchanged (legacy fallback only — nothing under `src/` is ever `.js`/`.jsx` in this stack).
+
+**.babelrc, .eslintrc, .prettierrc** — copied verbatim from the plain-JS React stacks, unchanged
+(Babel still handles any stray non-TS file; TS itself never goes through it).
+
+**.env** — a real env file (`REACT_APP_HASH=`) — never JSON content of any kind, and never left
+empty (webpack's `DefinePlugin` reads `process.env.REACT_APP_HASH` at build time).
+
+**Component conventions** — identical to the plain-JS React rules below, just authored in `.tsx`
+with real typing: every component's props get an `interface <Name>Props`, every `useState<T>()`
+call is explicitly typed (never left to bare-literal inference), every event handler parameter is
+typed (`React.FormEvent<HTMLFormElement>`, `React.ChangeEvent<HTMLInputElement>`, etc.), and every
+fetch/mutate helper has an explicit typed return (`Promise<XResponse>` / `Promise<XResponse[]>`).
+This is the one place this playbook deliberately goes further than a bare "add `.tsx`" port: a
+TypeScript stack that never actually types anything isn't worth the name.
+
+**Mocking** — same manual mock as the plain-JS stacks, ported to TS (all 4 methods — a mock missing
+`put`/`delete` breaks any test that exercises an update or delete flow):
+```ts
+// src/__mocks__/axios.ts
+export default {
+  get: jest.fn(() => Promise.resolve({ data: {} })),
+  post: jest.fn(() => Promise.resolve({ data: {} })),
+  put: jest.fn(() => Promise.resolve({ data: {} })),
+  delete: jest.fn(() => Promise.resolve({ data: {} })),
+};
+```
+Activated with plain `jest.mock('axios');` right after `import axios from 'axios';` — never
+`jest.mock('axios', () => axios)` or any factory referencing `axios` itself (reads the out-of-scope
+import and fails to load the suite).
+
+**CSS imports live ONLY in `src/index.tsx`.** Never `import './X.css'` inside `App.tsx` or any
+component — jest cannot parse CSS and the whole suite fails to load.
+
+**Mandatory wiring assertions (make the axios wiring provable — a non-wired solution MUST fail).**
+Static "renders an input and a button" tests are banned. For every view the hidden suite MUST
+include:
+- **List/read view:** queue a `mockResolvedValueOnce` with a known item, then assert BOTH
+  `expect(axios.get).toHaveBeenCalledWith(expect.stringContaining('/<path>'))` AND that the item's
+  field text renders (`await screen.findByText('<known value>')`).
+- **Create view:** fill the form, submit, then assert `expect(axios.post).toHaveBeenCalledWith(...,
+  <expected payload>)` AND that the new item appears after the refetch.
+
+**Frontend test mock accounting.** `beforeEach` must call `jest.resetAllMocks()` and re-establish
+default resolved values for get/post/put/delete. Each test queues exactly as many
+`mockResolvedValueOnce` responses as the component's flow actually performs — count the mount fetch
+AND every re-fetch after a create/update/delete (components reload their list even after a FAILED
+mutation).
+
+**No orphan endpoints.** Every documented `api_contract` entry needs a page (wired into routes and
+navbar) that exercises it. Give every interactive element a stable accessible name (aria-label,
+distinct button text). Components must render an explicit error state when a request fails and an
+explicit empty state ("No X found.") when a list is empty — tests pin both.
+
+**Difficulty tiers** (frontend-only — there is no backend to defer logic to):
+- Easy: 3–4 simple pages/components, no route parameters, purely local component state (no
+  cross-component derived data).
+- Medium: 6–7 components with parameterized routes, at least one derived/computed value shown in
+  the UI (a running total, a filtered/sorted view) computed client-side from fetched data.
+- Hard: a view that combines data from 2+ documented `api_contract` endpoints into one derived
+  display (e.g. a dashboard aggregating two list endpoints), and/or client-side validation logic
+  deep enough that a shortcut implementation (no real validation, no real derived computation)
+  demonstrably fails multiple hidden tests — the frontend-only equivalent of the backend
+  "logic-complexity" requirement, since there is no backend here to hold it.
+
+**Stub convention** — identical to the plain-JS React rules: only the axios call inside a
+fetch/mutate helper is stubbed (a comment describing the contract, no real body); everything that
+calls the helper and renders its result (mount-fetch, form wiring, loading/error/empty states) is
+fully wired in BOTH skeleton and solution — a skeleton that does not render, does not accept input,
+or has non-functional state is invalid.
+
+**Problem statement template deviation (no backend to document).** The shared template's
+`Technical specifications` section assumes a backend: omit the `Backend:` line entirely (keep only
+`- Frontend: React + TypeScript` and `- Database: none`), and under `Ports` list only
+`- Frontend: 5000` (no backend port line). The `Database model parameters` bullet list still
+appears — describe the shape of the data the frontend renders/manages (the design's entities),
+since that's what the components are built around, even though nothing persists it. The `Tasks`
+section documents the design's `api_contract` (method, URL, request/response shape, status codes)
+exactly as if calling a real backend, worded as the contract the frontend code must call — never
+mention that no backend is actually shipped; from the candidate's perspective this is simply the
+API they're integrating against.
+"""
+
 STACK_PLAYBOOKS = {
     "flask-sqlite3": _FLASK_PLAYBOOK,
     "nodejs-sqlite3": _NODEJS_PLAYBOOK,
@@ -1047,4 +1217,5 @@ STACK_PLAYBOOKS = {
     "reactjs-flask-sqlite3": (
         _FLASK_PLAYBOOK + _REACT_FLASK_BACKEND + _REACT_FRONTEND
     ),
+    "reactts": _REACT_TS_PLAYBOOK,
 }

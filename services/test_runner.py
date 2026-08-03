@@ -24,6 +24,8 @@ from pathlib import Path
 
 import structlog
 
+from agents.stack_specs import FRONTEND_ONLY_STACKS
+
 logger = structlog.getLogger(__name__)
 
 CACHE_DIR = Path.home() / ".cache" / "fs_gen"
@@ -32,6 +34,9 @@ SUITE_TIMEOUT = 420
 OUTPUT_TAIL = 20000  # jest failure output with DOM dumps is huge; the fixer needs the evidence
 JEST_OUTPUT_TAIL = 8000  # jest's DOM dumps repeat the same markup per assertion — smaller cap holds
 _ALL_PARTS = frozenset({"backend", "frontend"})
+
+# Frontend stacks whose test files are TypeScript (.tsx) rather than plain JS (.js).
+_TS_FRONTEND_STACKS = {"reactts"}
 
 # Old HackerEarth pins need old interpreters (Flask 1.1/Django 3.x break on 3.12).
 _PY_FOR_KIND = {"fastapi": "3.11", "flask": "3.8", "django": "3.8"}
@@ -234,7 +239,7 @@ def run_part_suites(stack: str, part_dir: str, suites: list[str] | None = None,
     part = Path(part_dir).resolve()
     results: list[SuiteResult] = []
 
-    if "backend" in parts:
+    if "backend" in parts and stack not in FRONTEND_ONLY_STACKS:
         kind = _backend_kind(stack)
         backend = part / "backend" if (part / "backend").exists() else part
         if kind == "nodejs":
@@ -244,7 +249,8 @@ def run_part_suites(stack: str, part_dir: str, suites: list[str] | None = None,
             results += _run_python_backend(kind, backend, suites)
 
     if "frontend" in parts and (part / "frontend").exists():
-        files = [{"hidden": "main.test.js", "sample": "sample.test.js"}[s] for s in suites]
+        ext = "tsx" if stack in _TS_FRONTEND_STACKS else "js"
+        files = [{"hidden": f"main.test.{ext}", "sample": f"sample.test.{ext}"}[s] for s in suites]
         results += _run_jest(part / "frontend", "frontend", files, ["--testTimeout=10000"], env={"CI": "true"})
     return results
 
@@ -262,8 +268,9 @@ def boot_check(stack: str, part_dir: str) -> SuiteResult | None:
     Returns a failing SuiteResult on crash, None if it booted or the check is n/a.
     Any environment problem (missing runtime, install failure) → None (skip, don't
     fail the question over infra)."""
-    if _backend_kind(stack) != "nodejs":
-        return None  # Python stacks import the app in their suites, so a boot crash already fails there
+    if stack in FRONTEND_ONLY_STACKS or _backend_kind(stack) != "nodejs":
+        return None  # frontend-only stacks have no backend; Python stacks import the app in their
+        # suites, so a boot crash already fails there
     part = Path(part_dir).resolve()
     backend = part / "backend" if (part / "backend").exists() else part
     try:
