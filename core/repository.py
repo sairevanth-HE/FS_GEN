@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import structlog
 from sqlalchemy import func, select
@@ -171,6 +171,22 @@ async def get_stack_lessons(stack: str, limit: int = 8) -> list[str]:
             .limit(limit)
         )
         return list(result.scalars().all())
+
+
+async def sweep_stale_generating(older_than_minutes: int = 60) -> list[str]:
+    """A crash/kill mid-run never calls _fail(), so its row sits at status
+    'generating' forever. Mark anything untouched past the TTL as 'failed' so
+    the ledger doesn't accumulate zombie rows that look in-progress."""
+    cutoff = datetime.utcnow() - timedelta(minutes=older_than_minutes)
+    async with get_session() as session:
+        result = await session.execute(
+            select(Question).where(Question.status == "generating", Question.updated_at < cutoff)
+        )
+        rows = result.scalars().all()
+        for q in rows:
+            q.status = "failed"
+            q.updated_at = datetime.utcnow()
+        return [q.question_id for q in rows]
 
 
 async def save_file_manifest(question_id: str, files: list[dict]) -> dict:

@@ -206,7 +206,7 @@ async def run_generation_pipeline(stack: str, difficulty: str, domain: str) -> d
     # QOS: a question whose suites never actually ran must not look identical to a
     # validated one in the ledger — mark it 'unvalidated' so it's queryable and recoverable.
     val = result["stages"].get("A-06 Validator", {})
-    validated = val.get("validation") not in ("skipped", "solution_only")
+    validated = val.get("validation") not in ("skipped", "solution_only", "partial")
     final_status = "complete" if validated else "unvalidated"
 
     await svc_db.db_finalize_question(
@@ -262,7 +262,7 @@ async def run_revalidation_pipeline(question_id: str) -> dict:
         return result
 
     val = result["stages"]["A-06 Validator"]
-    validated = val.get("validation") not in ("skipped", "solution_only")
+    validated = val.get("validation") not in ("skipped", "solution_only", "partial")
     final_status = "complete" if validated else "unvalidated"
     await svc_db.db_update_question_status(question_id, final_status)
     result["status"] = final_status
@@ -348,6 +348,10 @@ async def main() -> None:
     args = _parse_args()
     await db_manager.initialize()
     try:
+        # A crashed/killed run never reaches _fail() — its row sits at 'generating'
+        # forever. Sweep those before anything else so the ledger stays honest.
+        if stale := await svc_db.db_sweep_stale_generating():
+            logger.warning("stale_generating_swept", question_ids=stale)
         if args.list:
             for q in await svc_db.db_list_questions():
                 print(f"{q['question_id']} | {q['status']} | {q['tech_stack']} | {q['difficulty']}"

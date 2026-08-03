@@ -30,6 +30,8 @@ CACHE_DIR = Path.home() / ".cache" / "fs_gen"
 ENV_SETUP_TIMEOUT = 900
 SUITE_TIMEOUT = 420
 OUTPUT_TAIL = 20000  # jest failure output with DOM dumps is huge; the fixer needs the evidence
+JEST_OUTPUT_TAIL = 8000  # jest's DOM dumps repeat the same markup per assertion — smaller cap holds
+_ALL_PARTS = frozenset({"backend", "frontend"})
 
 # Old HackerEarth pins need old interpreters (Flask 1.1/Django 3.x break on 3.12).
 _PY_FOR_KIND = {"fastapi": "3.11", "flask": "3.8", "django": "3.8"}
@@ -78,13 +80,13 @@ def _timeout_result(name: str) -> SuiteResult:
     return SuiteResult(name, False, 0, 0, msg)
 
 
-def _tail(r: subprocess.CompletedProcess) -> str:
+def _tail(r: subprocess.CompletedProcess, limit: int = OUTPUT_TAIL) -> str:
     """Head + tail of the run output — parse/import errors print their cause at the TOP."""
     out = r.stdout + "\n" + r.stderr
-    if len(out) <= OUTPUT_TAIL:
+    if len(out) <= limit:
         return out
-    head = OUTPUT_TAIL // 3
-    return out[:head] + "\n[... output trimmed ...]\n" + out[-(OUTPUT_TAIL - head):]
+    head = limit // 3
+    return out[:head] + "\n[... output trimmed ...]\n" + out[-(limit - head):]
 
 
 # ── Environment caches ──────────────────────────────────────────────────────
@@ -215,26 +217,33 @@ def _run_jest(part_src: Path, part_name: str, files: list[str], extra_args: list
                 continue
             passed, failed = _parse_jest(r.stdout + r.stderr)
             logger.info("suite_result", suite=name, ok=r.returncode == 0, passed=passed, failed=failed)
-            results.append(SuiteResult(name, r.returncode == 0, passed, failed, _tail(r)))
+            results.append(SuiteResult(name, r.returncode == 0, passed, failed, _tail(r, JEST_OUTPUT_TAIL)))
     finally:
         shutil.rmtree(run_dir, ignore_errors=True)
     return results
 
 
-def run_part_suites(stack: str, part_dir: str, suites: list[str] | None = None) -> list[SuiteResult]:
-    """Run test suites for one tree (skeleton/ or solution/). suites ⊆ {hidden, sample}."""
+def run_part_suites(stack: str, part_dir: str, suites: list[str] | None = None,
+                    parts: set[str] | None = None) -> list[SuiteResult]:
+    """Run test suites for one tree (skeleton/ or solution/). suites ⊆ {hidden, sample};
+    parts ⊆ {backend, frontend} — narrows which side actually executes, so a validator
+    fix round only rerun the part that's still failing instead of re-executing (and
+    re-billing) a side that already passed."""
     suites = suites or ["hidden", "sample"]
+    parts = parts or _ALL_PARTS
     part = Path(part_dir).resolve()
-    kind = _backend_kind(stack)
-    backend = part / "backend" if (part / "backend").exists() else part
+    results: list[SuiteResult] = []
 
-    if kind == "nodejs":
-        files = [{"hidden": "tests/index.test.js", "sample": "tests/sample.test.js"}[s] for s in suites]
-        results = _run_jest(backend, "backend", files, [], env={"port": "0", "PORT": "0"})
-    else:
-        results = _run_python_backend(kind, backend, suites)
+    if "backend" in parts:
+        kind = _backend_kind(stack)
+        backend = part / "backend" if (part / "backend").exists() else part
+        if kind == "nodejs":
+            files = [{"hidden": "tests/index.test.js", "sample": "tests/sample.test.js"}[s] for s in suites]
+            results += _run_jest(backend, "backend", files, [], env={"port": "0", "PORT": "0"})
+        else:
+            results += _run_python_backend(kind, backend, suites)
 
-    if (part / "frontend").exists():
+    if "frontend" in parts and (part / "frontend").exists():
         files = [{"hidden": "main.test.js", "sample": "sample.test.js"}[s] for s in suites]
         results += _run_jest(part / "frontend", "frontend", files, ["--testTimeout=10000"], env={"CI": "true"})
     return results

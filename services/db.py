@@ -60,6 +60,10 @@ async def db_log_agent(
     )
 
 
+async def db_sweep_stale_generating(older_than_minutes: int = 60) -> list:
+    return await repository.sweep_stale_generating(older_than_minutes)
+
+
 async def db_save_file_manifest(question_id: str, files: list) -> dict:
     return await repository.save_file_manifest(question_id, files)
 
