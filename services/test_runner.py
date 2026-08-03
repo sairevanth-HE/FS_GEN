@@ -46,6 +46,12 @@ _KARMA_SPEC_FOR_SUITE = {"hidden": "main-test.spec.ts", "sample": "sample-test.s
 # Old HackerEarth pins need old interpreters (Flask 1.1/Django 3.x break on 3.12).
 _PY_FOR_KIND = {"fastapi": "3.11", "flask": "3.8", "django": "3.8"}
 
+# MySQL creds the Spring Boot playbook's application.properties is fixed to.
+_JAVA_DB_HOST = "127.0.0.1"
+_JAVA_DB_USER = "root"
+_JAVA_DB_PASSWORD = "root"
+_JAVA_TEST_CLASS_FOR_SUITE = {"hidden": "mainTest", "sample": "sampleTest"}
+
 
 class RunnerUnavailable(Exception):
     """Execution not possible in this environment — skip validation, don't fail."""
@@ -64,6 +70,8 @@ def _backend_kind(stack: str) -> str:
     for kind in ("fastapi", "flask", "django", "nodejs"):
         if kind in stack:
             return kind
+    if "spring" in stack:  # covers both "spring" and "springboot" — one Maven/JUnit runner for both
+        return "java"
     raise ValueError(f"unknown stack: {stack}")
 
 
@@ -144,6 +152,29 @@ def ensure_node_modules(package_json: Path) -> Path:
     return node_modules
 
 
+def ensure_maven_repo() -> Path:
+    """Shared Maven local-repository cache. Every generated Spring/Spring Boot question uses the
+    same fixed pom.xml pins (like every other stack's requirements.txt/package.json), so one repo
+    directory — not one per question — serves all of them; -Dmaven.repo.local points here."""
+    repo = CACHE_DIR / "maven-repo"
+    repo.mkdir(parents=True, exist_ok=True)
+    return repo
+
+
+def _mysql_exec(sql: str) -> None:
+    """Run one statement against the local MySQL server the Spring Boot playbook is fixed to
+    (root/root@127.0.0.1) — used only to create/drop each run's throwaway database."""
+    try:
+        r = subprocess.run(
+            ["mysql", "-h", _JAVA_DB_HOST, "-u", _JAVA_DB_USER, f"-p{_JAVA_DB_PASSWORD}", "-e", sql],
+            capture_output=True, text=True, timeout=30,
+        )
+    except FileNotFoundError as exc:
+        raise RunnerUnavailable("mysql client not installed") from exc
+    if r.returncode != 0:
+        raise RunnerUnavailable(f"mysql exec failed: {r.stderr[-500:]}")
+
+
 # ── Output parsers ──────────────────────────────────────────────────────────
 
 def _parse_pytest(out: str) -> tuple[int, int]:
@@ -167,6 +198,24 @@ def _parse_unittest(out: str) -> tuple[int, int]:
     if m := re.search(r"FAILED \(([^)]*)\)", out):
         failed = sum(int(n) for n in re.findall(r"(?:failures|errors)=(\d+)", m.group(1)))
     return ran - failed, failed
+
+
+def _parse_surefire(reports_dir: Path) -> tuple[int, int]:
+    """Sum Maven Surefire's real JUnit XML (target/surefire-reports/TEST-*.xml) — unlike jest/
+    pytest's regex-parsed stdout, this is structured and doesn't need output scraping."""
+    passed = failed = 0
+    if not reports_dir.exists():
+        return 0, 0
+    for f in reports_dir.glob("TEST-*.xml"):
+        try:
+            root = ET.parse(f).getroot()
+        except ET.ParseError:
+            continue
+        total = int(root.get("tests", 0))
+        fail = int(root.get("failures", 0)) + int(root.get("errors", 0))
+        passed += total - fail
+        failed += fail
+    return passed, failed
 
 
 # ── Suite execution ─────────────────────────────────────────────────────────
@@ -203,6 +252,58 @@ def _run_python_backend(kind: str, backend_src: Path, suites: list[str]) -> list
             logger.info("suite_result", suite=name, ok=r.returncode == 0, passed=passed, failed=failed)
             results.append(SuiteResult(name, r.returncode == 0, passed, failed, _tail(r)))
     finally:
+        shutil.rmtree(run_dir, ignore_errors=True)
+    return results
+
+
+def _run_java(backend_src: Path, suites: list[str]) -> list[SuiteResult]:
+    """Run Spring/Spring Boot suites via Maven (the project's own ./mvnw when present — Spring
+    Boot ships one — else the system `mvn`, which classic Spring's Makefile assumes). Needs a
+    JDK + Maven on the host, plus a reachable MySQL server for Spring Boot specifically (classic
+    Spring's Hibernate/Mockito playbook never touches a database) — raises RunnerUnavailable if
+    either is missing rather than reporting a misleading candidate-code failure.
+
+    Spring Boot's application.properties is fixed to a single db name (hackerearth_db, matching
+    what the shipped/running app uses) — running many questions' suites concurrently against that
+    same name on one shared MySQL instance would have them stomp on each other's schema (every
+    generated app recreates it via ddl-auto=create on boot). So each run gets its own throwaway
+    database named after a hash of its own throwaway work dir, created before and dropped after."""
+    repo = ensure_maven_repo()
+    results = []
+    run_dir = Path(tempfile.mkdtemp(prefix="fsgen-run-"))
+    db_name = f"fsgen_{_hash(str(run_dir))}"
+    db_created = False
+    try:
+        work = run_dir / "backend"
+        shutil.copytree(backend_src, work)
+        mvnw = work / "mvnw"
+        cmd_base = ["sh", str(mvnw)] if mvnw.exists() else ["mvn"]
+        uses_mysql = (work / "src" / "main" / "resources" / "application.properties").exists()
+        if uses_mysql:
+            _mysql_exec(f"CREATE DATABASE IF NOT EXISTS {db_name}")
+            db_created = True
+        for suite in suites:
+            test_class = _JAVA_TEST_CLASS_FOR_SUITE[suite]
+            name = f"backend/{test_class}"
+            reports_dir = work / "target" / "surefire-reports"
+            shutil.rmtree(reports_dir, ignore_errors=True)
+            cmd = [*cmd_base, "test", f"-Dtest={test_class}", f"-Dmaven.repo.local={repo}"]
+            if uses_mysql:
+                cmd.append(f"-Dspring.datasource.url=jdbc:mysql://{_JAVA_DB_HOST}:3306/{db_name}")
+            try:
+                r = _sh(cmd, cwd=work, timeout=SUITE_TIMEOUT)
+            except subprocess.TimeoutExpired:
+                results.append(_timeout_result(name))
+                continue
+            passed, failed = _parse_surefire(reports_dir)
+            logger.info("suite_result", suite=name, ok=r.returncode == 0, passed=passed, failed=failed)
+            results.append(SuiteResult(name, r.returncode == 0, passed, failed, _tail(r)))
+    finally:
+        if db_created:
+            try:
+                _mysql_exec(f"DROP DATABASE IF EXISTS {db_name}")
+            except RunnerUnavailable:
+                pass
         shutil.rmtree(run_dir, ignore_errors=True)
     return results
 
@@ -300,6 +401,8 @@ def run_part_suites(stack: str, part_dir: str, suites: list[str] | None = None,
         if kind == "nodejs":
             files = [{"hidden": "tests/index.test.js", "sample": "tests/sample.test.js"}[s] for s in suites]
             results += _run_jest(backend, "backend", files, [], env={"port": "0", "PORT": "0"})
+        elif kind == "java":
+            results += _run_java(backend, suites)
         else:
             results += _run_python_backend(kind, backend, suites)
 

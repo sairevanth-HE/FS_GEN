@@ -17,6 +17,8 @@ STACKS = {
     "reactjs-flask-sqlite3": "ReactJS + Flask + SQLite3",
     "reactts": "React + TypeScript",
     "angular": "Angular",
+    "springboot": "Spring Boot",
+    "spring": "Spring (classic)",
 }
 
 REACT_STACKS = {"reactjs-fastapi-sqlite3", "reactjs-django-sqlite3", "reactjs-flask-sqlite3"}
@@ -1482,6 +1484,336 @@ and the backend `Ports` line; `Frontend: Angular`, `Ports: Frontend: 5000` only.
 documents the design's `api_contract` as the contract the service layer must call.
 """
 
+_SPRING_BOOT_PLAYBOOK = """
+## Playbook: Spring Boot (mirrors the HackerEarth Spring Boot references)
+
+**File structure — one Maven module, at every difficulty:**
+```
+backend/
+  mvnw, mvnw.cmd, pom.xml
+  src/main/java/com/hackerearth/fullstack/backend/
+    BackendApplication.java
+    model/<Entity>.java                (+ enum types where needed)
+    repository/<Entity>Repository.java
+    controller/<Entity>Controller.java
+    exception/CustomException.java
+    exception/GlobalExceptionHandler.java
+  src/main/resources/
+    application.properties
+    static/index.html
+  src/test/java/com/hackerearth/fullstack/backend/
+    mainTest.java        (full/hidden suite)
+    sampleTest.java       (visible subset)
+```
+`mvnw`/`mvnw.cmd` copied verbatim (standard Apache Maven Wrapper — same "copy the build tool
+wrapper verbatim" pattern the Node stacks already use for `package.json`). Do NOT write a
+`db.sqlite3`/`.db` file — MySQL is a real server; schema is (re)created every boot by
+`ddl-auto=create`.
+
+**pom.xml — one fixed pin set, every tier** (the reference material has two projects with drifting
+Boot/Java versions and one explicit version-override mismatch — this playbook fixes on ONE clean
+set instead of carrying that drift forward):
+```xml
+<parent>
+  <groupId>org.springframework.boot</groupId>
+  <artifactId>spring-boot-starter-parent</artifactId>
+  <version>2.7.18</version>
+</parent>
+<properties><java.version>11</java.version></properties>
+<dependencies>
+  <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-web</artifactId></dependency>
+  <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-data-jpa</artifactId></dependency>
+  <dependency><groupId>mysql</groupId><artifactId>mysql-connector-java</artifactId><scope>runtime</scope></dependency>
+  <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-devtools</artifactId><scope>runtime</scope><optional>true</optional></dependency>
+  <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-test</artifactId><scope>test</scope></dependency>
+</dependencies>
+<build>
+  <plugins>
+    <plugin><groupId>org.springframework.boot</groupId><artifactId>spring-boot-maven-plugin</artifactId></plugin>
+  </plugins>
+</build>
+```
+group/artifact stays `com.hackerearth.fullstack:backend:0.0.1-SNAPSHOT`, matching the reference.
+
+**application.properties — one fixed block, every tier:**
+```properties
+spring.datasource.url=jdbc:mysql://localhost:3306/hackerearth_db
+spring.datasource.username=root
+spring.datasource.password=root
+spring.datasource.driver-class-name=com.mysql.cj.jdbc.Driver
+
+spring.jpa.database-platform=org.hibernate.dialect.MySQL8Dialect
+spring.jpa.hibernate.ddl-auto=create
+
+server.port=8000
+server.address=0.0.0.0
+
+spring.devtools.restart.enabled=true
+spring.devtools.livereload.enabled=true
+```
+Port **8000**, not Spring's 8080 default — matches every other stack's port convention. The
+pipeline's own test runner overrides `spring.datasource.url` to a throwaway per-run database via a
+`-Dspring.datasource.url=...` system property when it executes suites (so concurrent validations
+against one shared MySQL instance never stomp on each other's schema) — write the fixed
+`hackerearth_db` name above regardless; it's what the shipped/running app uses outside the runner.
+
+**BackendApplication.java** — seeds 3–5 rows per entity via a `CommandLineRunner` bean (the Spring
+Boot idiom for the universal seed-data rule — fully implemented, never stubbed):
+```java
+@SpringBootApplication
+public class BackendApplication {
+    public static void main(String[] args) { SpringApplication.run(BackendApplication.class, args); }
+
+    @Bean
+    public CommandLineRunner seed(<Entity>Repository repo) {
+        return args -> {
+            repo.save(new <Entity>(...));   // 3-5 rows per entity, matching the design's seed_plan
+        };
+    }
+}
+```
+
+**Model classes** — `@Entity`, `@Id` `@GeneratedValue(strategy = GenerationType.IDENTITY)`,
+`@Enumerated(EnumType.STRING)` for any enum field, an explicit no-arg constructor + an all-args
+constructor, getters/setters for every field (never Lombok — neither reference uses it, keep the
+dependency list minimal). Use `javax.persistence.*` (pre-Jakarta namespace — correct for Boot 2.x).
+
+**Repository classes** — `extends JpaRepository<Entity, Long>`. Plain CRUD needs no custom methods
+at all (`JpaRepository` already provides them). For a query-shaped requirement (filter by 2+
+fields, sort, aggregate), declare a custom method with an explicit `@Query` JPQL string — and if
+that query IS the exercise for a Medium/Hard question, the stub is the `@Query` string itself (a
+deliberately incomplete JPQL, e.g. `"SELECT e FROM Event e"`, with a `// Write the JPQL to ...`
+comment above it), not the method body (Spring Data generates the implementation from the
+annotation) — this is the one Spring-specific stub location with no analogue in any other stack's
+playbook.
+
+**Controller classes** — `@RestController`, a resource-specific base path (e.g. `@RequestMapping
+"/students"`), every endpoint's full Spring MVC signature already written
+(`@GetMapping`/`@PostMapping`/`@PutMapping`/`@DeleteMapping`, `@PathVariable`/`@RequestBody` ALWAYS
+explicit — the reference's implicit-binding controller is a `-parameters` compiler-flag footgun,
+do not repeat it), return type the real domain class. Stub body is `return null;` (or nothing, for
+`void`) with a `// Write code to ...` comment above stating the exact contract — identical shape to
+every other stack's stub convention, just in Java:
+```java
+@GetMapping("/{id}")
+public Student getStudentById(@PathVariable Long id) {
+    // Write code to get student by id, or throw CustomException("Student not found", 404) if missing
+    return null;
+}
+```
+A literal `GET /` → `index()` returning the string `"index.html"` is infrastructure (present,
+unstubbed, in every generated project) — not a real view resolution, just a fixed marker route;
+never make a candidate implement it.
+
+**Exception handling — a real gap in the reference material, filled here, not skipped.** Neither
+reference project actually wires `CustomException` to an HTTP response despite constructing it with
+a status code — this playbook completes that wiring so the platform's universal error-format rule
+(`{"error": "<message>"}`, exact status code) is actually enforceable and testable for this stack:
+```java
+// exception/CustomException.java — fully implemented infra, never stubbed
+public class CustomException extends RuntimeException {
+    private final int status;
+    public CustomException(String message, int status) { super(message); this.status = status; }
+    public int getStatus() { return status; }
+}
+
+// exception/GlobalExceptionHandler.java — fully implemented infra, never stubbed
+@RestControllerAdvice
+public class GlobalExceptionHandler {
+    @ExceptionHandler(CustomException.class)
+    public ResponseEntity<Map<String, String>> handle(CustomException ex) {
+        return ResponseEntity.status(ex.getStatus()).body(Map.of("error", ex.getMessage()));
+    }
+}
+```
+Use `RuntimeException` (unchecked), not the reference's checked `Exception` subclass — an unchecked
+exception needs no `throws` clause on every controller method signature. Controllers `throw new
+CustomException("<message>", 404)` etc. per the design's `api_contract` status-code table.
+
+**Tests — JUnit 5 + MockMvc over real HTTP, NOT direct controller-method calls.** The reference
+tests skip HTTP entirely (`@Autowired` the controller, call its Java methods directly, assert only
+on the returned POJO) — this playbook does not repeat that, because it would make the
+exception-handling above (and the universal status-code/error-message contract every other stack
+is tested against) unverifiable:
+```java
+@SpringBootTest
+@AutoConfigureMockMvc
+@AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
+public class mainTest {
+    @Autowired private MockMvc mockMvc;
+    @Autowired private <Entity>Repository repository;
+    @Autowired private ObjectMapper objectMapper;
+
+    @BeforeEach void setUp() { /* seed rows this suite needs via the repository */ }
+    @AfterEach void tearDown() { repository.deleteAll(); }
+
+    @Test void testGetById() throws Exception {
+        mockMvc.perform(get("/students/{id}", existing.getId()))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.name").value("John Doe"));
+    }
+}
+```
+`sampleTest.java` is a strict subset of `mainTest.java` (same setup/teardown shape, fewer `@Test`
+methods) — same convention as every other stack. Every write endpoint gets at least one negative
+test asserting the exact status code AND `$.error` message from the design's `api_contract`.
+
+**Difficulty tiers.**
+- Easy: 1 entity, 0 relationships, a plain `JpaRepository` (no custom `@Query`), 5 full-CRUD
+  endpoints, boundary validation via `CustomException`/400 (empty strings, non-positive
+  quantities/amounts rejected with a specific message).
+- Medium: 3+ entities with real `@ManyToOne`/`@OneToMany` relationships, at least one custom
+  `@Query` method backing a filter/aggregate endpoint, one derived/computed field.
+- Hard: foreign-key-existence checks on writes (404 via `CustomException` if a referenced parent id
+  doesn't exist), a required logic-complexity item from the universal rules implemented across the
+  entity graph, full CRUD completeness on every route.
+"""
+
+_SPRING_PLAYBOOK = """
+## Playbook: Spring (classic, DAO-only — no REST/HTTP layer at all, no database)
+
+**This stack has no HTTP layer and no real database** — mirrors the Hibernate/Mockito reference
+exactly: candidates implement DAO methods, tests mock the Hibernate `Session` and verify the DAO
+called it correctly, and `Main.java` is a bare console entry point the grading Makefile never even
+touches. (The alternative JDBC-against-real-MySQL reference flavor is NOT used here — the
+Mockito/no-database flavor is the one this playbook is built on, per the decision for this batch
+of stacks.)
+
+**File structure — one Maven module, at every difficulty:**
+```
+backend/
+  Makefile, pom.xml
+  src/main/resources/applicationContext.xml
+  src/main/java/com/he/sampleApplication/
+    Main.java
+    model/<Entity>.java
+    dao/<Entity>DAO.java
+  src/test/java/com/he/sampleApplication/
+    main/mainTest.java        (full/hidden suite)
+    sample/sampleTest.java     (visible subset)
+```
+
+**Makefile — copy verbatim, every tier** (this is the actual grading contract — more load-bearing
+than `Main.java`, which it never touches):
+```makefile
+install:
+	mvn clean install -DskipTests=true
+run:
+	mvn clean test -Dtest=sampleTest
+submit:
+	mvn clean test -Dtest=mainTest
+```
+
+**pom.xml — one fixed pin set:**
+```xml
+<properties>
+  <maven.compiler.source>11</maven.compiler.source>
+  <maven.compiler.target>11</maven.compiler.target>
+</properties>
+<dependencies>
+  <dependency><groupId>org.springframework</groupId><artifactId>spring-context</artifactId><version>5.3.34</version></dependency>
+  <dependency><groupId>org.springframework</groupId><artifactId>spring-orm</artifactId><version>5.3.34</version></dependency>
+  <dependency><groupId>org.springframework</groupId><artifactId>spring-tx</artifactId><version>5.3.34</version></dependency>
+  <dependency><groupId>javax.persistence</groupId><artifactId>javax.persistence-api</artifactId><version>2.2</version></dependency>
+  <dependency><groupId>org.hibernate</groupId><artifactId>hibernate-core</artifactId><version>5.6.4.Final</version></dependency>
+  <dependency><groupId>org.springframework</groupId><artifactId>spring-test</artifactId><version>5.3.23</version><scope>test</scope></dependency>
+  <dependency><groupId>junit</groupId><artifactId>junit</artifactId><version>4.13.2</version><scope>test</scope></dependency>
+  <dependency><groupId>org.mockito</groupId><artifactId>mockito-core</artifactId><version>3.12.4</version><scope>test</scope></dependency>
+</dependencies>
+```
+No `spring-boot-maven-plugin`, no compiler/surefire plugin overrides needed — the reference's
+inclusion of an inert `spring-boot-maven-plugin` (with no `@SpringBootApplication` anywhere) is a
+vestige of copy-pasting from a Boot template; don't repeat it here, this is deliberately non-Boot
+classic Spring.
+
+**applicationContext.xml** — classic Spring XML bean wiring, no real DataSource (there is no
+database in this stack):
+```xml
+<context:annotation-config/>
+<context:component-scan base-package="com.he.sampleApplication"/>
+<bean id="sessionFactory" class="org.springframework.orm.hibernate5.LocalSessionFactoryBean">
+  <property name="packagesToScan" value="com.he.sampleApplication.model"/>
+  <property name="hibernateProperties">
+    <props><prop key="hibernate.hbm2ddl.auto">update</prop></props>
+  </property>
+</bean>
+<tx:annotation-driven/>
+```
+This bean wiring exists so the class compiles and `Main.java` can boot a context — the DAO's real
+behavior is entirely exercised through the Mockito tests below, which never touch this XML at all.
+
+**Model classes** — JPA-annotated (`@Entity`, `@Id` `@GeneratedValue(strategy = GenerationType.AUTO)`),
+a no-arg constructor + an all-fields constructor, getters/setters, `toString()`. Fully implemented,
+never stubbed.
+
+**DAO classes** — `@Repository`, `@Autowired private SessionFactory sessionFactory;` (field
+injection only — do not also add a constructor injecting the same dependency, a redundancy the
+reference has). Every method `@Transactional` (`readOnly = true` for pure reads). Stub body:
+```java
+@Transactional(readOnly = true)
+public List<Course> getCoursesWithCreditsGreaterThan(int credits) {
+    // Complete the function to return all courses with credits greater than the given value
+    return null;
+}
+```
+One-line `// Complete the function to ...` comment, `return null;`/`return;` — no multi-line
+contract block needed (the DAO method signature + the Mockito test's stubbed
+`session.createQuery(...)` expectations fully specify the required call shape).
+
+**Main.java** — loads `applicationContext.xml` via `ClassPathXmlApplicationContext`, fetches the
+DAO bean(s), calls a few methods, prints results, closes the context. Fully implemented, never
+exercised by the Makefile — purely a manual smoke-test entry point.
+
+**Tests — pure Mockito, no Spring context, no database.** `@RunWith(MockitoJUnitRunner.class)`,
+`@Mock SessionFactory sessionFactory`, `@Mock Session session`, `@InjectMocks <Entity>DAO dao`.
+`@Before` stubs `sessionFactory.getCurrentSession()` to return the mocked `session`. Tests stub
+`session.createQuery(...)`/`session.find(...)` return values and `verify(session).saveOrUpdate(...)`
+/`verify(session).delete(...)` for writes — the test dictates the DAO's required internal call
+shape, not just its return value:
+```java
+@RunWith(MockitoJUnitRunner.class)
+public class mainTest {
+    @Mock private SessionFactory sessionFactory;
+    @Mock private Session session;
+    @InjectMocks private CourseDAO courseDAO;
+
+    @Before public void setUp() { when(sessionFactory.getCurrentSession()).thenReturn(session); }
+
+    @Test public void testGetCoursesWithCreditsGreaterThan() {
+        Query<Course> query = mock(Query.class);
+        when(session.createQuery(anyString(), eq(Course.class))).thenReturn(query);
+        when(query.setParameter(anyString(), any())).thenReturn(query);
+        when(query.getResultList()).thenReturn(List.of(new Course("Algorithms", "...", 4)));
+
+        List<Course> result = courseDAO.getCoursesWithCreditsGreaterThan(3);
+
+        assertEquals(1, result.size());
+    }
+}
+```
+`sampleTest.java` is a strict subset of `mainTest.java` — JUnit 4 (`org.junit`), not JUnit 5, unlike
+the Spring Boot playbook above (matches the reference exactly; this is classic Spring's own
+convention, not a typo).
+
+**Difficulty tiers** (no HTTP, no DB — complexity comes entirely from the DAO's query/aggregation
+logic and how many DAO methods/entities exist):
+- Easy: 1 entity, 3–4 DAO methods (create-or-update, find-by-id, list-all, delete), each a single
+  Hibernate call with no filtering logic.
+- Medium: 2 entities (a relationship between them), 5+ DAO methods across both DAOs, at least one
+  method requiring a real HQL filter/join (not just a `find`/`saveOrUpdate` passthrough).
+- Hard: a DAO method requiring aggregation (count, average, top-N) or a multi-step operation across
+  both entities' DAOs, with a defined tie-break/ordering rule — a naive implementation with no real
+  HQL logic must fail the corresponding hidden test.
+
+**Problem statement template deviation** — no HTTP endpoints exist in this stack at all. Replace
+the `Tasks` section's endpoint-bullet framing with `Complete the following methods in
+<Entity>DAO.java:` followed by one bullet per stubbed DAO method (method signature, what it must
+return, any ordering/filtering rule) instead of the method/URL/status-code bullet shape every
+HTTP-based stack uses. Omit the `Ports` subsection entirely (nothing listens on a port). Under
+`Tech stack`, list `Backend: Spring (classic, DAO layer)`, `Database: none — the Hibernate Session
+is mocked in tests`.
+"""
+
 STACK_PLAYBOOKS = {
     "flask-sqlite3": _FLASK_PLAYBOOK,
     "nodejs-sqlite3": _NODEJS_PLAYBOOK,
@@ -1501,4 +1833,6 @@ STACK_PLAYBOOKS = {
     ),
     "reactts": _REACT_TS_PLAYBOOK,
     "angular": _ANGULAR_PLAYBOOK,
+    "springboot": _SPRING_BOOT_PLAYBOOK,
+    "spring": _SPRING_PLAYBOOK,
 }
