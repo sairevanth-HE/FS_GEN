@@ -61,7 +61,9 @@ console.log('Event RSVP API on http://0.0.0.0:8000');
 
 `src/app.ts`: `buildApp()` takes the store as a defaulted parameter, registers every route with a
 JSON schema on bodies (`additionalProperties: false`, min/max), returns 404 `{error}` for unknown
-ids and 409 for conflicts, and never calls `listen`:
+ids and 409 for conflicts, and never calls `listen`. A schema failure replies with Fastify's own
+`{statusCode, code, error: "Bad Request", message}`, not `{error: "<message>"}`: when the statement
+promises an exact 400 message, check that field in the handler and send `{ error }` yourself:
 
 ```ts
 // Event RSVP API (Fastify). Node 24 runs this TypeScript directly (type stripping): no build.

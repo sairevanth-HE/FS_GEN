@@ -191,14 +191,19 @@ export class ApiError extends Error {
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`/api${path}`, {
-    headers: { 'Content-Type': 'application/json' },
+    // Only bodies get a JSON content type: Fastify rejects an empty JSON body (FST_ERR_CTP_EMPTY_JSON_BODY).
+    headers: init?.body ? { 'Content-Type': 'application/json' } : undefined,
     ...init,
   });
   const body = await response.json();
-  if (!response.ok) throw new ApiError(response.status, body.error ?? body.message ?? 'Request failed');
+  // {"error"} on most stacks, a string {"detail"} on FastAPI (its 422 detail is a list: use the fallback).
+  const message = body.error ?? body.message ?? (typeof body.detail === 'string' ? body.detail : undefined);
+  if (!response.ok) throw new ApiError(response.status, message ?? 'Request failed');
   return body as T;
 }
 
+// Do not put min/max/required/pattern on an input whose invalid value a test submits: jsdom applies
+// HTML form validation and silently blocks the submit, so the test fails with no visible reason.
 export const api = {
   events: () => request<EventView[]>('/events'),
   rsvps: (eventId: string) => request<Rsvp[]>(`/events/${eventId}/rsvps`),

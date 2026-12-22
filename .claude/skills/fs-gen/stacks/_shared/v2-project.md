@@ -30,7 +30,7 @@ Tier shape (the eight references are all Hard; Easy and Medium are scaled down f
 
 | | Easy | Medium | Hard |
 |---|---|---|---|
-| Tickets | 3 (2 backend, 1 frontend), 0 or 1 bug | 4 or 5 (at least 1 frontend), exactly 1 bug | 6 (3 or 4 backend, 2 or 3 frontend), at least 1 bug per half |
+| Tickets (bug tickets count toward these totals) | 3 (2 backend, 1 frontend), 0 or 1 bug | 4 or 5 (at least 1 frontend), exactly 1 bug | 6 (3 or 4 backend, 2 or 3 frontend), at least 1 bug per half |
 | Hidden tests, backend (or Flutter logic) | 10 | 16 | 24 (references: 23 to 25) |
 | Hidden tests, frontend (or Flutter widgets) | 8 | 12 | 20 (references: 16 to 23) |
 | Sample tests per half | 1 to 2 | 2 to 3 | 2 to 5 (references: 1 to 5) |
@@ -59,6 +59,8 @@ Flutter is a single half: `<project>/app/` with `test/` (hidden) and `sample_tes
 Rules:
 - Both suites ship INSIDE the project, in both trees (the references ship them). The statement never
   names the hidden folder.
+- Hidden tests build their own store with fixed dates well away from the seed's (for example in
+  2030), so a seed row dated relative to today never lands on a date a test asserts.
 - No database, no ORM, no migrations: data lives in an in-memory store class seeded with 3 to 5
   realistic rows per entity (`store.ts`, `store.py`, `Library.java`, `store.go`, `Schedule.cs`,
   `TicketStore.php` (a JSON file in the temp dir, because `php -S` is one process per request),
@@ -77,7 +79,8 @@ Rules:
 - No CORS anywhere: the Vite dev server proxies `/api` to port 8000 (Rails keeps its generated,
   fully commented-out `cors.rb`).
 - Response conventions follow the references, not SKILL.md Section 4: errors are
-  `{"error": "<message>"}` (FastAPI's own `{"detail": ...}` for its 404/422), creates return 201,
+  `{"error": "<message>"}`, except FastAPI, where every error is an `HTTPException` and so
+  `{"detail": ...}` (see `reactjs-fastapi.md`; no custom `{"error"}` handler), creates return 201,
   deletes may return 204 with no body or 200 with a body (state which), validation failures are
   400 (FastAPI: 422).
 - Never ship: `node_modules`, `package-lock.json`, `.venv`, `__pycache__`, `.pytest_cache`,
@@ -98,7 +101,7 @@ Question directory: `skeleton/<project>/...`, `solution/<project>/...` (identica
   (PHPUnit). Reports then read per ticket.
 - The hidden file starts with a comment listing tickets and per-ticket counts, e.g.
   `// Hidden tests. Names start with the issue: RSV-201 (7), RSV-202 (7), RSV-205 (5), RSV-206 (5).`
-- Every ticket has at least 3 hidden tests; each planted bug at least 2. A test of behaviour that
+- Every feature ticket has at least 3 hidden tests; every bug ticket at least 2. A test of behaviour that
   already worked would pass on the skeleton, so assert it in the same test as the case the bug breaks.
 - **Every hidden test fails on the skeleton** (SKILL.md gate 5 stands). The references violate this
   in one place, which is the warning: in 41676 a stub returning `'waitlisted'` let 7 of 24 hidden

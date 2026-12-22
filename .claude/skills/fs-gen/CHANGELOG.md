@@ -416,3 +416,15 @@ the v1-only shared files (`_shared/react-frontend.md`, `_shared/angular-backend.
 from the repo (a local backup exists outside it). The Python pipeline was removed from the repo the
 same day; this skill is now the only generator. `_index.md` rewritten,
 `SKILL.md` description, catalog count and examples updated, dangling links to removed files dropped.
+
+## 2026-12-22 — fixes from the fs-upgrade pilot (3 ports, all verified)
+
+- `_shared/v2-project.md`: FastAPI errors are always `{"detail"}` (matches `reactjs-fastapi.md`; the
+  shared rule contradicted it); bug tickets count toward the tier ticket totals; feature tickets need
+  3+ hidden tests, bug tickets 2+; hidden tests use dates well away from the seed's relative dates.
+- `_shared/react-vite-frontend.md` `request()`: JSON content type only when there is a body (Fastify
+  rejected body-less POSTs with `FST_ERR_CTP_EMPTY_JSON_BODY`, reproduced; mocked tests could not
+  catch it); reads a string FastAPI `detail`; warning that jsdom's HTML form validation silently
+  blocks submits on inputs with `min`/`max`/`required`/`pattern`.
+- `reactjs-nodejs.md`: Fastify schema failures do not use `{error: "<message>"}`; validate in the
+  handler when the statement promises an exact 400 message.
